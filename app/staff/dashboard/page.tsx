@@ -4,13 +4,33 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { m } from "framer-motion";
-import { Clock, FileText, AlertCircle, CheckCircle, XCircle } from "lucide-react";
+import { Clock, FileText, AlertCircle, CheckCircle, XCircle, CalendarDays } from "lucide-react";
 
 interface ActiveShift {
   id: string;
   clockInAt: string;
   shiftStartTime: string;
   shiftReports: Array<{ reportType: string }>;
+}
+
+interface ScheduleItem {
+  id: string;
+  date: string;
+  isOnLeave: boolean;
+  shiftTemplate: {
+    shiftName: string;
+    startTime: string;
+    endTime: string;
+  };
+}
+
+// Local calendar date (not UTC) formatted as YYYY-MM-DD, matching the
+// UTC-midnight keys the schedule API expects and returns.
+function toDateKey(d: Date) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
 }
 
 interface UnpaidHouse {
@@ -56,6 +76,7 @@ export default function StaffDashboard() {
   const [activeShift, setActiveShift] = useState<ActiveShift | null>(null);
   const [attendanceHistory, setAttendanceHistory] = useState<any[]>([]);
   const [unpaidResidents, setUnpaidResidents] = useState<UnpaidHouse[]>([]);
+  const [upcomingSchedule, setUpcomingSchedule] = useState<ScheduleItem[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -81,6 +102,17 @@ export default function StaffDashboard() {
       if (unpaidRes.ok) {
         const unpaidData = await unpaidRes.json();
         setUnpaidResidents(unpaidData || []);
+      }
+
+      // Fetch upcoming schedule (next 14 days, card shows the first 5)
+      const todayKey = toDateKey(new Date());
+      const rangeEndKey = toDateKey(new Date(Date.now() + 14 * 24 * 60 * 60 * 1000));
+      const scheduleRes = await fetch(
+        `/api/staff/schedule/list?startDate=${todayKey}&endDate=${rangeEndKey}`
+      );
+      if (scheduleRes.ok) {
+        const scheduleData = await scheduleRes.json();
+        setUpcomingSchedule(scheduleData.schedules || []);
       }
     } catch (error) {
       console.error("Failed to fetch dashboard data:", error);
@@ -117,6 +149,15 @@ export default function StaffDashboard() {
     };
   };
 
+  // Next 5 calendar days starting today, each paired with its schedule entry (if any)
+  const next5Days = Array.from({ length: 5 }, (_, i) => {
+    const date = new Date();
+    date.setDate(date.getDate() + i);
+    const key = toDateKey(date);
+    const entry = upcomingSchedule.find((s) => s.date.slice(0, 10) === key);
+    return { date, key, entry };
+  });
+
   // Dynamic greeting based on time
   const getGreeting = () => {
     const hour = new Date().getHours();
@@ -132,6 +173,7 @@ export default function StaffDashboard() {
         <div className="animate-pulse space-y-4">
           <div className="h-20 bg-slate-200 rounded-2xl" />
           <div className="h-32 bg-slate-200 rounded-2xl" />
+          <div className="h-44 bg-slate-200 rounded-2xl" />
           <div className="grid grid-cols-2 gap-4">
             <div className="h-24 bg-slate-200 rounded-2xl" />
             <div className="h-24 bg-slate-200 rounded-2xl" />
@@ -237,6 +279,65 @@ export default function StaffDashboard() {
             </p>
           </div>
         )}
+      </m.div>
+
+      {/* Upcoming Schedule */}
+      <m.div
+        variants={itemVariants}
+        className="bg-white rounded-2xl shadow-[0_1px_3px_rgba(0,0,0,0.04),0_1px_2px_rgba(0,0,0,0.06)] p-4"
+      >
+        <h2 className="text-sm font-semibold text-slate-900 mb-3">Jadwal Mendatang</h2>
+        <div className="space-y-1">
+          {next5Days.map(({ date, key, entry }, index) => {
+            const isToday = index === 0;
+            return (
+              <div
+                key={key}
+                className="flex items-center justify-between py-2 border-b border-slate-50 last:border-0"
+              >
+                <div>
+                  <p className="text-sm font-medium text-slate-800">
+                    {date.toLocaleDateString("id-ID", {
+                      weekday: "short",
+                      day: "numeric",
+                      month: "short",
+                    })}
+                    {isToday && (
+                      <span className="text-[10px] font-semibold text-blue-600 ml-1.5">
+                        Hari ini
+                      </span>
+                    )}
+                  </p>
+                  {entry && !entry.isOnLeave && (
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      {entry.shiftTemplate.startTime} - {entry.shiftTemplate.endTime}
+                    </p>
+                  )}
+                </div>
+                {entry?.isOnLeave ? (
+                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-50 text-amber-600">
+                    Cuti
+                  </span>
+                ) : entry ? (
+                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-blue-50 text-blue-600">
+                    {entry.shiftTemplate.shiftName}
+                  </span>
+                ) : (
+                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-400">
+                    OFF
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        <button
+          onClick={() => router.push("/staff/schedule")}
+          className="w-full mt-3 py-2.5 text-sm font-medium text-blue-600 bg-blue-50 rounded-xl active:scale-[0.98] transition-transform duration-150 flex items-center justify-center gap-1.5"
+        >
+          <CalendarDays className="w-4 h-4" />
+          Lihat Kalender Penuh
+        </button>
       </m.div>
 
       {/* Quick Actions */}
